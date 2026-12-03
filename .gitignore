@@ -1,0 +1,11 @@
+/.venv/
+__pycache__/
+*.py[cod]
+
+/data/
+/logs/
+/test-results/
+
+.env
+.env.*
+!.env.example
