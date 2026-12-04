@@ -29,6 +29,25 @@
 
 2026-12-03 本机使用可见 Chrome 完成八项实站采集、验收库回读及两份 CSV 校验。无头 Chrome 访问 CME 首页仍待验证，每小时自动轮询尚未启用。
 
+## Docker 云端运行
+
+采集器已在 Ubuntu 22.04 LTS（x86_64）上通过 Docker Compose 验证。容器通过 Xvfb 虚拟显示器运行有界面的 Google Chrome。每次启动采集一轮，退出后数据库和日志保存在宿主机。
+
+在已克隆的仓库根目录执行以下命令，构建镜像并采集全部 8 个数据集。
+
+```bash
+mkdir -p "$HOME/fedwatch-cloud/data" "$HOME/fedwatch-cloud/logs"
+sudo docker compose build --build-arg RUN_UID="$(id -u)" collector &&
+sudo env FEDWATCH_STATE_DIR="$HOME/fedwatch-cloud" \
+  docker compose run --rm -T collector --dataset all
+```
+
+首次部署可以把 `--dataset all` 改为 `--dataset current`，先验证一次会议概率。按上例运行，数据库位于 `~/fedwatch-cloud/data/FedWatch.sqlite3`，采集日志位于 `~/fedwatch-cloud/logs/fedwatch_open.log`。
+
+2026-12-04 完成首次云端全量验证，8 个数据集均在 `poll_runs` 中记录为 `success`。使用 SQLite 在线备份生成数据库快照，连同采集日志通过 SCP 下载到 Windows 后，`PRAGMA quick_check` 返回 `ok`，本地读回了全部 8 个数据集的成功记录。
+
+目前手动触发采集和快照下载。后续计划包括每小时定时采集、自动同步快照和本地可视化页面。
+
 ## 本地运行与验收
 
 本机使用 Python 3.11 和 Google Chrome。新建虚拟环境后，用该环境的 Python 执行 `python -m pip install -r requirements.txt` 安装依赖。
