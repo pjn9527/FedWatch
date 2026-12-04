@@ -1,0 +1,14 @@
+name: fedwatch-cloud
+services:
+  collector:
+    build: .
+    init: true
+    cpus: 1.0
+    mem_limit: 768m
+    shm_size: 256m
+    environment:
+      FEDWATCH_DATA_DIR: /data
+      FEDWATCH_LOG_DIR: /logs
+    volumes:
+      - "${FEDWATCH_STATE_DIR:-.}/data:/data"
+      - "${FEDWATCH_STATE_DIR:-.}/logs:/logs"
