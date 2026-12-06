@@ -1,5 +1,6 @@
 """Read a specific FedWatch view after its postback has completed."""
 
+import logging
 from datetime import datetime, timezone
 
 from fedwatch_dots import fetch_sofr, parse_dot_plot
@@ -66,13 +67,24 @@ def open_view(page, frame, label, marker, dismiss_cookies):
     from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
     link = frame.get_by_role("link", name=label, exact=True)
+    target = frame.get_by_text(marker, exact=False).filter(visible=True).first
+    view_url = frame.url.partition("?")[0]
+
+    def view_postback(request):
+        return (request.method == "POST" and request.url.partition("?")[0] == view_url
+                and request.frame == frame)
+
+    # A slow postback gets the full render timeout. A missed click gets one
+    # keyboard activation of the same menu link, even if an overlay covers it.
     try:
-        link.click(timeout=12_000)
+        with page.expect_request(view_postback, timeout=5_000):
+            link.click(timeout=4_000)
     except PlaywrightTimeout:
-        if not dismiss_cookies(page):
-            raise
-        link.click(timeout=12_000)
-    frame.get_by_text(marker, exact=False).first.wait_for(state="visible", timeout=45_000)
+        dismiss_cookies(page)
+        if not target.is_visible():
+            logging.info("未检测到 %s 切页请求，使用回车打开菜单链接。", label)
+            link.press("Enter", timeout=12_000)
+    target.wait_for(state="visible", timeout=45_000)
 
 
 def read_view(page, dataset, find_in_tool, dismiss_cookies):

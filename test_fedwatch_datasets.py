@@ -300,6 +300,26 @@ class RecordedPageTests(unittest.TestCase):
 
 @unittest.skipUnless(importlib.util.find_spec("playwright"), "CLI requires project Playwright package")
 class CliTests(unittest.TestCase):
+    def test_view_retries_a_missed_click_only_while_the_old_view_is_visible(self):
+        from fedwatch_views import open_view
+        from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+        for posted, visible, retry in [(False, False, True), (False, True, False), (True, False, False)]:
+            with self.subTest(posted=posted, visible=visible):
+                page, frame = MagicMock(), MagicMock()
+                frame.url = "https://example.invalid/view"
+                link = frame.get_by_role.return_value
+                target = frame.get_by_text.return_value.filter.return_value.first
+                target.is_visible.return_value = visible
+                if not posted:
+                    page.expect_request.return_value.__exit__.side_effect = PlaywrightTimeout("no postback")
+                open_view(page, frame, "CVOL", "CVOL Data delayed", MagicMock())
+                if retry:
+                    link.press.assert_called_once_with("Enter", timeout=unittest.mock.ANY)
+                else:
+                    link.press.assert_not_called()
+                target.wait_for.assert_called_once_with(state="visible", timeout=unittest.mock.ANY)
+
     def test_raw_downloads_keep_both_files_on_the_same_day(self):
         import fedwatch_open as cli
         from verify_fedwatch import check_history
