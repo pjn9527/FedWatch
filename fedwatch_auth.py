@@ -276,10 +276,30 @@ def wait_for_login(page, pair, interactive, navigation, dismiss_notices, *, from
             # An initial redirect can load the login form before our listeners attach.
             navigation.sso_visited = True
         try:
-            if host in WEB_HOSTS or host in SSO_HOSTS or tab.url.startswith("chrome-error://"):
-                if tab.get_by_text(BAD_GATEWAY).first.is_visible():
+            chrome_error = tab.url.startswith("chrome-error://")
+            if host in WEB_HOSTS or host in SSO_HOSTS or chrome_error:
+                try:
+                    bad_gateway = tab.get_by_text(BAD_GATEWAY).first.is_visible()
+                except Error:
+                    if not chrome_error:
+                        raise
+                    bad_gateway = False
+                if bad_gateway:
                     location = host or (navigation.last_document or ("", "Chrome"))[1]
                     raise LoginEntranceError(f"{navigation.stage}时，{location} 页面显示 502 Bad Gateway。")
+            if chrome_error:
+                # Chrome may replace a failed navigation with its own document.
+                # Read only the error code if the page provides one.
+                try:
+                    labels = tab.locator(".error-code").all_text_contents()
+                except Error:
+                    labels = []
+                net_error = re.search(r"\b(?:net::)?ERR_[A-Z0-9_]+\b", " ".join(labels))
+                detail = f"（{net_error[0]}）" if net_error else ""
+                message = f"{navigation.stage}时进入 Chrome 内部错误页{detail}。"
+                if from_header and not navigation.form_seen:
+                    raise LoginEntranceError(message)
+                raise CmeLoginError(message)
             if host == LOGIN_HOST and tab.get_by_role("link", name="My Profile", exact=True).is_visible():
                 return tab
             if host in WEB_HOSTS:
@@ -314,7 +334,9 @@ def wait_for_login(page, pair, interactive, navigation, dismiss_notices, *, from
             if not tab.is_closed() or not page.context.pages:
                 raise
     else:
-        raise CmeLoginError("CME 登录尚未完成，请在本地可见 Chrome 检查密码或完成验证码 / Duo 验证。")
+        if not navigation.form_seen:
+            raise CmeLoginError("等待 CME 官方账号密码表单超时，未检测到完整表单。")
+        raise CmeLoginError("已到达 CME 官方账号密码表单，等待官网确认登录超时。请在可见 Chrome 中查看页面提示。")
 
 
 def check_fedwatch_tab(target, url, dismiss_notices, navigation):

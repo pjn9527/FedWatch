@@ -894,6 +894,67 @@ class AccountTests(unittest.TestCase):
         close.assert_called_once()
         notice.wait_for.assert_called_once_with(state="hidden", timeout=4_000)
 
+    def test_header_chrome_error_opens_official_form_once(self):
+        import fedwatch_auth as auth
+        import fedwatch_open as cli
+
+        page, header_login, profile, submit = (MagicMock() for _ in range(4))
+        user, password, error_label = (MagicMock() for _ in range(3))
+        page.url = cli.URL
+        page.context.pages = [page]
+        page.get_by_text.return_value.first.is_visible.return_value = False
+        profile.is_visible.return_value = False
+        for control in (user, password, submit):
+            control.is_visible.return_value = True
+        page.get_by_role.side_effect = lambda role, **kw: submit if role == "button" else profile
+        error_label.all_text_contents.return_value = []
+        inputs = {".error-code": error_label, "input#user": user, "input#pwd[type=password]": password}
+        page.locator.side_effect = inputs.__getitem__
+        navigation = auth.LoginNavigation()
+        header_login.click.side_effect = lambda **kw: setattr(page, "url", "chrome-error://chromewebdata/")
+        page.goto.side_effect = lambda url, **kw: setattr(page, "url", url)
+
+        def finish_login(**kwargs):
+            page.url = "https://www.cmegroup.com/account"
+            navigation.website_returned = True
+            navigation.landing_tab = page
+
+        submit.click.side_effect = finish_login
+        with (tempfile.TemporaryDirectory() as tmp,
+              patch.object(auth, "account_status", return_value=False),
+              patch.object(auth, "credentials", return_value=("fixture-user", "fixture-password")),
+              patch.object(auth, "access_notice"),
+              patch.object(auth, "action", return_value=header_login),
+              patch.object(auth, "reopen_fedwatch", return_value=page),
+              patch.object(auth.time, "monotonic", side_effect=range(0, 300, 2))):
+            target = auth.sign_in(page, cli.URL, MagicMock(), False, navigation, Path(tmp) / "session.json")
+
+        self.assertIs(target, page)
+        header_login.click.assert_called_once()
+        page.goto.assert_called_once_with(auth.OFFICIAL_LOGIN, wait_until="domcontentloaded", timeout=45_000)
+        user.fill.assert_called_once_with("fixture-user", timeout=5_000)
+        password.fill.assert_called_once_with("fixture-password", timeout=5_000)
+        submit.click.assert_called_once()
+
+    def test_chrome_error_at_official_entry_or_after_form_does_not_retry(self):
+        import fedwatch_auth as auth
+
+        page = MagicMock()
+        page.url = "chrome-error://chromewebdata/"
+        page.context.pages = [page]
+        page.get_by_text.return_value.first.is_visible.return_value = False
+        page.locator.return_value.all_text_contents.return_value = ["ERR_CONNECTION_RESET private-detail"]
+        for from_header, form_seen in ((False, False), (True, True)):
+            with self.subTest(from_header=from_header, form_seen=form_seen):
+                navigation = auth.LoginNavigation()
+                navigation.form_seen = form_seen
+                with (patch.object(auth.time, "monotonic", side_effect=[0, 1, 50]),
+                      self.assertRaisesRegex(auth.CmeLoginError, "ERR_CONNECTION_RESET") as caught):
+                    auth.wait_for_login(page, None, False, navigation, MagicMock(), from_header=from_header)
+                self.assertNotIsInstance(caught.exception, auth.LoginEntranceError)
+                self.assertNotIn("private-detail", str(caught.exception))
+        page.goto.assert_not_called()
+
     def test_visible_gateway_without_http_response_opens_official_login_once(self):
         import fedwatch_auth as auth
         from fedwatch_open import URL
