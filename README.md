@@ -46,7 +46,7 @@ sudo env FEDWATCH_STATE_DIR="$HOME/fedwatch-cloud" \
 
 2026-12-04 完成首次云端全量验证，8 个数据集均在 `poll_runs` 中记录为 `success`。使用 SQLite 在线备份生成数据库快照，连同采集日志通过 SCP 下载到 Windows 后，`PRAGMA quick_check` 返回 `ok`，本地读回了全部 8 个数据集的成功记录。
 
-目前手动触发采集和快照下载。后续计划包括每小时定时采集、自动同步快照和本地可视化页面。
+在已完成登录云测的 Ubuntu 仓库中运行 `bash deploy/install-hourly.sh`，即可启用每小时采集。安装器构建采集镜像，注册开机启动的 systemd 定时器，并显示下次触发时间和服务日志命令。首次启用约 15 秒后自动采集一轮，此后每个整点运行 `--login --dataset all`。登录会话、数据和日志沿用仓库上一级的 `auth/`、`data/` 和 `logs/`。安装器使用已有会话。需要为自动重新登录提供账户凭据时，服务也可从服务器上的 `/etc/fedwatch/collector.env` 读取 `FEDWATCH_CME_USERNAME` 和 `FEDWATCH_CME_PASSWORD`。快照下载仍由人工触发。
 
 ## 本地运行与验收
 

@@ -1,0 +1,11 @@
+[Unit]
+Description=Collect FedWatch on the hour
+
+[Timer]
+OnActiveSec=15s
+OnCalendar=hourly
+Persistent=true
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
