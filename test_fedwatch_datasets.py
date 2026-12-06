@@ -785,6 +785,25 @@ class AccountTests(unittest.TestCase):
             self.assertFalse(auth.account_status(page, MagicMock(), wait_for_session=True))
         self.assertEqual(menu.click.call_count, 2)
 
+    def test_menu_close_timeout_preserves_observed_login_state(self):
+        import fedwatch_auth as auth
+        import fedwatch_open as cli
+
+        page, login, logout, menu = (MagicMock() for _ in range(4))
+        page.url = cli.URL
+        page.get_by_role("banner").first.get_by_role.return_value = menu
+        login.is_visible.return_value = menu.is_visible.return_value = True
+        logout.is_visible.return_value = False
+        menu.get_attribute.return_value = "false"
+
+        for signed_in in (False, True):
+            with self.subTest(signed_in=signed_in):
+                menu.click.side_effect = [None, auth.PlaywrightTimeout("close blocked")]
+                logout.wait_for.side_effect = None if signed_in else auth.PlaywrightTimeout("no logout")
+                with patch.object(auth, "action", side_effect=[login, logout]):
+                    observed = auth.account_status(page, MagicMock(), wait_for_session=signed_in)
+                self.assertEqual(observed, signed_in)
+
     def test_interrupted_return_resumes_checkpoint_without_another_form_submission(self):
         import fedwatch_auth as auth
         import fedwatch_open as cli

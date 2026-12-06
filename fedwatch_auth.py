@@ -159,7 +159,10 @@ def account_status(page, dismiss_notices, *, wait_for_session=False):
         return False
     finally:
         if opened_here and menu.is_visible():
-            menu.click(timeout=5_000)
+            try:
+                menu.click(timeout=1_000)
+            except PlaywrightTimeout:
+                logging.info("CME 账户菜单收起超时，保留已读取的账户状态。")
 
 
 def credentials():
