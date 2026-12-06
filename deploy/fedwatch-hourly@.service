@@ -1,0 +1,15 @@
+[Unit]
+Description=Collect all FedWatch datasets
+Requires=docker.service
+Wants=network-online.target
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%f
+Environment="FEDWATCH_STATE_DIR=%f/.."
+EnvironmentFile=-/etc/fedwatch/collector.env
+ExecStart=/usr/bin/env docker compose run --rm -T \
+    -e FEDWATCH_CME_USERNAME -e FEDWATCH_CME_PASSWORD \
+    -e FEDWATCH_AUTH_DIR=/auth --volume "${FEDWATCH_STATE_DIR}/auth:/auth" \
+    collector --login --dataset all
