@@ -56,4 +56,21 @@ sudo env FEDWATCH_STATE_DIR="$HOME/fedwatch-cloud" \
 
 全量验收可在项目根目录执行 `.\.venv\Scripts\python.exe -B verify_fedwatch.py`。它在临时目录回放样本、实抓全部八项并回读 SQLite，另验 AllMeetings CSV。若要对照可见 Chrome 的结果，在命令末尾加 `--headed`。日志保存在 `test-results/`。
 
+### 用自己的 CME 账户采集
+
+在本机项目根目录的 PowerShell 运行以下命令。首次按提示输入 CME 邮箱或用户 ID 和密码，以后用同一条命令采集八项数据。
+
+```powershell
+.\collect-cme.ps1
+```
+
+采集器会打开专用 Chrome，先检查已有会话。需要登录时，它会自动提交一次官网表单。如果 CME 要求短信或 Duo 确认，在这个窗口完成验证即可。首次回到官网后，采集器先暂存会话，保留登录页最多 15 秒等待后续登录跳转，再在新标签页打开 FedWatch。如果新页仍未确认登录，采集器会优先用完成登录的原标签页再打开一次 FedWatch。确认页面有退出登录的入口后，采集器保存会话并读取数据。后续采集会复用登录状态。如果验证时中断，下次运行会尝试恢复暂存的会话。登录失败会记入采集日志，纽约联储的每日 SOFR 仍独立执行。
+
+行情公告和 Cookie 提示同时出现时，采集器先点公告右上角的 ×，确认公告消失，再处理 Cookie。等待登录跳转时也会检查迟到的公告。如果点击登录后仍停留在游客页，或打开表单前遇到网关错误（包括 Chrome 显示的 502），采集器会尝试一次 CME 官方登录入口。
+
+只测会议概率可运行 `.\collect-cme.ps1 -Dataset current`。需要更新保存的密码时，加 `-UpdateCredential`。Windows 使用当前用户的 DPAPI 加密保存密码。凭据文件和浏览器会话位于 `%LOCALAPPDATA%\FedWatch\auth`，请将这个目录留在本机。
+
+Python 入口的账户模式是 `--login --dataset all`。无人值守时可通过进程环境提供 `FEDWATCH_CME_USERNAME` 和 `FEDWATCH_CME_PASSWORD`。容器可用 `FEDWATCH_AUTH_DIR` 指向单独挂载的私有会话目录。需要人工确认时，无人值守采集会记录本轮 CME 数据集失败。
+
+
 [采集入口](fedwatch_open.py) · [完整字段与表定义](fedwatch_db.py) · [实站样本](tests/fedwatch_live_tables_20261202.json)
