@@ -8,12 +8,13 @@ import re
 import sqlite3
 import sys
 import time
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import date, datetime, timezone
 from itertools import count
 from pathlib import Path
 
 from playwright.sync_api import Error, TimeoutError as PlaywrightTimeout, sync_playwright
+import fedwatch_auth as auth
 import fedwatch_db as db
 import fedwatch_views as views
 
@@ -97,7 +98,16 @@ def dismiss_cookie_notice(page):
     return False
 
 
+def dismiss_notices(page):
+    closed = auth.dismiss_access_notice(page)
+    # On FedWatch the pricing dialog covers OneTrust's Accept All Cookies button.
+    return dismiss_cookie_notice(page) or closed
+
+
 def save_failure(page, step, error):
+    if any(auth.host_of(frame) in auth.SSO_HOSTS for frame in page.frames):
+        logging.error("失败步骤：%s；当前是 CME 登录页面，请检查登录状态。", step)
+        return
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     folder = LOG_DIR / "diagnostics" / f"{stamp}-{os.getpid()}"
     folder.mkdir(parents=True)
@@ -177,7 +187,7 @@ class CmeEntryUnavailable(RuntimeError):
     """Both transports failed to load the common CME entry page in this poll."""
 
 
-def open_tool(page):
+def open_tool(page, *, state_path=None, interactive=False):
     def report(request, status):
         if request.url.startswith(QUIK):
             logging.info(
@@ -187,9 +197,9 @@ def open_tool(page):
                 request.url.partition("?")[0],
             )
 
-    page.on("request", lambda r: report(r, "开始请求"))
-    page.on("response", lambda r: report(r.request, f"HTTP {r.status}"))
-    page.on("requestfailed", lambda r: report(r, r.failure))
+    page.context.on("request", lambda r: report(r, "开始请求"))
+    page.context.on("response", lambda r: report(r.request, f"HTTP {r.status}"))
+    page.context.on("requestfailed", lambda r: report(r, r.failure))
 
     try:
         logging.info("打开 CME 首页（导航超时上限 90 秒）")
@@ -201,7 +211,10 @@ def open_tool(page):
     if response is not None and response.ok:
         logging.info("CME 首页 HTTP %s，正在等待 FedWatch 组件", response.status)
     if response and not response.ok:
-        raise RuntimeError(f"CME 首页返回 HTTP {response.status}")
+        raise RuntimeError(f"打开 CME 首页失败：{auth.host_of(response)} HTTP {response.status}")
+
+    if state_path is not None:
+        page = auth.authenticate(page, URL, state_path, dismiss_notices, interactive)
 
     widget = (
         page.locator(
@@ -214,7 +227,7 @@ def open_tool(page):
 
     deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
-        dismiss_cookie_notice(page)
+        dismiss_notices(page)
 
         if widget.count():
             widget.scroll_into_view_if_needed(timeout=5_000)
@@ -229,13 +242,14 @@ def open_tool(page):
         page.wait_for_timeout(400)
     else:
         raise RuntimeError("45 秒内没有找到 FedWatch 组件")
+    return page
 
 
 def find_in_tool(page, lookup, label):
     deadline = time.monotonic() + 45
 
     while time.monotonic() < deadline:
-        dismiss_cookie_notice(page)
+        dismiss_notices(page)
 
         for frame in page.frames:
             if not frame.url.startswith(QUIK):
@@ -264,7 +278,7 @@ def save_history(page):
     try:
         menu.click(timeout=10_000)
     except PlaywrightTimeout:
-        if not dismiss_cookie_notice(page):
+        if not dismiss_notices(page):
             raise
         menu.click(timeout=10_000)
 
@@ -508,16 +522,37 @@ def record_current_poll(run_id, records):
 
 
 @contextmanager
-def cme_page(pw, headless, locale=None):
+def cme_page(pw, headless, locale=None, login=False):
+    with (auth.locked_session() if login else nullcontext(None)) as state_path:
+        with open_browser_page(pw, headless, locale, state_path) as page:
+            yield page
+
+
+@contextmanager
+def open_browser_page(pw, headless, locale, state_path):
     # Retry only the initial navigation, before collecting or writing any data.
+    page_options = {"locale": locale} if locale else {}
+    if state_path is not None:
+        page_options["storage_state"] = (
+            auth.read_state(state_path) or auth.read_state(state_path.with_suffix(".pending"))
+        )
+        page_options["locale"] = "en-US"
     for disable_http2 in ((False, True) if headless else (False,)):
         options = {"args": ["--disable-http2"]} if disable_http2 else {}
         browser = pw.chromium.launch(channel="chrome", headless=headless, **options)
         try:
-            page = browser.new_page(locale=locale) if locale else browser.new_page()
-            page.on("pageerror", lambda e: logging.warning("页面 JS 错误 %s", e))
+            context = browser.new_context(**page_options)
+            page = context.new_page()
+
+            def log_page_error(error):
+                logging.warning("页面 JS 错误 %s", error)
+
+            if state_path is None:
+                page.on("pageerror", log_page_error)
             try:
-                open_tool(page)
+                page = open_tool(page, state_path=state_path, interactive=not headless and sys.stdin.isatty())
+            except auth.CmeLoginError:
+                raise
             except Exception as exc:
                 if isinstance(exc, CmeHttp2NavigationError) and headless and not disable_http2:
                     logging.warning("CME 首页 HTTP/2 导航失败，关闭当前 Chrome 后禁用 HTTP/2 重试一次：%s", exc)
@@ -532,6 +567,8 @@ def cme_page(pw, headless, locale=None):
                 ):
                     raise CmeEntryUnavailable(f"CME 首页两次导航均失败：{exc}") from exc
                 raise
+            if state_path is not None:
+                page.on("pageerror", log_page_error)
             yield page
             return
         finally:
@@ -540,7 +577,7 @@ def cme_page(pw, headless, locale=None):
 
 def collect(args, run_id):
     with sync_playwright() as pw:
-        with cme_page(pw, args.headless, "en-US" if args.current_only else None) as page:
+        with cme_page(pw, args.headless, "en-US" if args.current_only else None, args.login) as page:
             step = "打开 CME 页面并定位 FedWatch 组件"
             try:
                 if args.current_only:
@@ -595,14 +632,15 @@ def collect_datasets(datasets, args):
                 if pw is None:
                     pw = stack.enter_context(sync_playwright())
                 try:
-                    page = stack.enter_context(cme_page(pw, args.headless, locale="en-US"))
-                except CmeEntryUnavailable as exc:
+                    page = stack.enter_context(cme_page(pw, args.headless, locale="en-US",
+                                                        login=getattr(args, "login", False)))
+                except (CmeEntryUnavailable, auth.CmeLoginError) as exc:
                     entry_failure = str(exc).splitlines()[0]
                     raise
             if dataset == "current":
                 records = read_current(page, args.expect_meeting)
                 return records, records[0]["captured_at_utc"], records[0]["source_as_of_ct"]
-            payload = views.read_view(page, dataset, find_in_tool, dismiss_cookie_notice)
+            payload = views.read_view(page, dataset, find_in_tool, dismiss_notices)
             captured = datetime.now(timezone.utc).isoformat()
             return views.parse_view(dataset, payload), captured, payload.get("source_as_of")
 
@@ -624,6 +662,8 @@ def main():
     parser = argparse.ArgumentParser(description="采集 CME FedWatch 历史或 Current 快照")
     parser.add_argument("--current-only", action="store_true")
     parser.add_argument("--headless", action="store_true")
+    parser.add_argument("--login", action="store_true",
+                        help="使用 CME 账户采集；复用专用会话，过期时尝试登录")
     parser.add_argument("--expect-meeting", type=date.fromisoformat, metavar="YYYY-MM-DD")
     parser.add_argument("--dataset", choices=(*views.DATASETS, "all"),
                         help="采集指定数据集；all 在一次浏览器会话中依次采集全部数据集")
