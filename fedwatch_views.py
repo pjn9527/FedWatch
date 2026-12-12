@@ -118,15 +118,24 @@ def read_view(page, dataset, find_in_tool, dismiss_cookies):
         if not image:
             raise ValueError("点阵图图片未加载完成")
         img_bytes = frame.evaluate("""async src => {
-            const response = await fetch(src, {credentials:'same-origin',signal:AbortSignal.timeout(20000)});
-            if (!response.ok) throw Error('Dot plot HTTP ' + response.status);
-            const data = new Uint8Array(await response.arrayBuffer());
+            const signal = AbortSignal.timeout(20000);
+            let response, data;
+            try {
+                response = await fetch(src, {credentials:'same-origin', signal});
+                if (!response.ok) throw Error('Dot plot HTTP ' + response.status);
+                data = new Uint8Array(await response.arrayBuffer());
+            } catch (error) {
+                if (signal.aborted) return null;
+                throw error;
+            }
             let binary = '';
             for(let i=0; i<data.length; i+=16384)
                 binary += String.fromCharCode(...data.subarray(i,i+16384));
             return {mime_type:(response.headers.get('content-type') || '').split(';')[0],
                     data_base64:btoa(binary)};
-        }""",image["src"])
+        }""", image["src"])
+        if img_bytes is None:
+            raise TimeoutError("点阵图原图下载超过 20 秒")
         payload["chart_image"] = img_bytes
         payload["charts"] = body.evaluate(READ_TABLES)["charts"]
         payload["labels"] = [image["alt"], image["title"]]

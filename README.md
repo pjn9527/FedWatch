@@ -17,6 +17,8 @@
 
 数据写入 `data/FedWatch.sqlite3`。每次读取一个数据集都有独立的 `run_id`。`captured_at_utc` 记录实际看到数据的时间，来源时间记录网页标注的更新时间。连续两次轮询即使读到同一版数据，也分别保留。
 
+八项数据集各自处理读取超时。首次超时后等 5 秒重试，再次超时后等 15 秒做最后一次尝试。CME 数据集复用浏览器会话，重新打开 FedWatch 并进入目标页面。每日 SOFR 直接向纽约联储重新请求。每项的三次尝试共用一个 `run_id`，成功后只写入一次。重试过程记入 `logs/fedwatch_open.log`，最终超时会记录失败并继续后续数据集，CME 页面还会保存诊断现场。登录、解析和写入错误不触发这套重试。
+
 | 位置 | 内容 |
 | --- | --- |
 | `data/FedWatch_Current.csv` | 从主库导出的历次 Current 快照 |
@@ -47,6 +49,41 @@ sudo env FEDWATCH_STATE_DIR="$HOME/fedwatch-cloud" \
 2026-12-04 完成首次云端全量验证，8 个数据集均在 `poll_runs` 中记录为 `success`。使用 SQLite 在线备份生成数据库快照，连同采集日志通过 SCP 下载到 Windows 后，`PRAGMA quick_check` 返回 `ok`，本地读回了全部 8 个数据集的成功记录。
 
 在已完成登录云测的 Ubuntu 仓库中运行 `bash deploy/install-hourly.sh`，即可启用每小时采集。安装器构建采集镜像，注册开机启动的 systemd 定时器，并显示下次触发时间和服务日志命令。首次启用约 15 秒后自动采集一轮，此后每个整点运行 `--login --dataset all`。登录会话、数据和日志沿用仓库上一级的 `auth/`、`data/` 和 `logs/`。安装器使用已有会话。需要为自动重新登录提供账户凭据时，服务也可从服务器上的 `/etc/fedwatch/collector.env` 读取 `FEDWATCH_CME_USERNAME` 和 `FEDWATCH_CME_PASSWORD`。快照下载仍由人工触发。
+
+## 查看静态页面
+
+双击 `dashboard/index.html` 即可离线查看。这个文件内含样式、图表、数据和点阵图。
+
+- **快照与日志**是默认首页。按采集日期、数据集和时刻选择快照。Current 默认将本次区间概率与当日上一次成功采集的同一会议对比，也可选 CME 参考日或查看截至本次的日内采集走势。其他数据集提供会议概率矩阵、期货报价、定盘及期限曲线、CVOL、官员预测点阵和 SOFR 利率与成交额图。点选「当日采集状态」中的任意一格即可查看该次采集的行情或失败原因。静态版的采集事件来自快照数据库。
+- **日度历史**按 AllMeetings 下载版本、会议和观测日回看。走势图为所选观测日的每个非零概率区间各画一条线，右侧列出同一组区间。热力图覆盖整个回看时段内出现过非零概率的区间。明细保留来源的零值，空值显示为 `—`。
+- **读图指南**是第三个页面，九个问题可以分别展开。直接打开 `dashboard/guide.html` 即可查阅，也可以用 `index.html#guide` 打开归档中内置的同一份指南。词条正文维护在 `dashboard/guide.html`。
+
+## 嵌入网站与更新
+
+把 `dashboard/index.html` 单独放到云服务器的静态目录，例如 `/fedwatch/index.html`。主站可以链接到这个地址，也可以嵌入页面。嵌入模式会收起重复的品牌栏。独立域名使用完整 URL，子目录使用对应路径。
+
+```html
+<iframe src="/fedwatch/index.html?embed=1" title="FedWatch 利率观察"
+        loading="lazy" style="display:block;width:100%;height:850px;border:0"></iframe>
+```
+
+更新数据时，在仓库根目录重新生成这个文件，再替换服务器上同一 URL 的文件。生成器默认读取 `data/raw/` 下最新两份 AllMeetings CSV，以及 `data/cloud/` 中最新一份数据库快照。如果只有本机库，则读取 `data/FedWatch.sqlite3`。每份 CSV 保留完整观测历史。快照默认覆盖库内最新记录及之前两个北京时间日历日，可用 `--days` 调整。
+
+```sh
+python -m dashboard.export_static
+```
+
+服务器也可以指定采集器的数据目录及网页输出位置，例如 `python3 -m dashboard.export_static --data-dir ~/fedwatch-cloud/data --output ~/fedwatch-public/fedwatch/index.html`。
+
+## 下载云端快照与查看原始日志
+
+在 Windows 项目目录运行以下命令，按提示输入 SSH 目标。程序下载一致的 SQLite 备份和配套日志，在 `data/cloud/` 下保留新快照，并重新生成静态页面。打开的 HTML 刷新后即可看到新数据。
+
+```powershell
+.\.venv\Scripts\python.exe dashboard\pull_cloud.py
+```
+
+需要查看完整日志时，双击 `dashboard/open.cmd` 打开本机查看器，选择数据库和运行编号。本机库对应 `logs/fedwatch_open.log`，云端快照对应同目录的 `fedwatch_open.log`。「文件末尾」每 5 秒重读本地文件。
 
 ## 本地运行与验收
 

@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#12263b">
+  <!-- report-policy -->
+  <link rel="icon" href="data:,">
+  <title>FedWatch · 市场快照与利率预期</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header class="mast"><div class="mast-inner">
+    <div class="brand"><span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i></span><strong>FedWatch</strong><span class="brand-sub">利率观察</span></div>
+    <nav aria-label="页面视图">
+      <a id="nav-snapshot" href="#snapshot" aria-current="page">快照与日志</a>
+      <a id="nav-history" href="#history">日度历史</a>
+      <a id="nav-guide" href="#guide">读图指南</a>
+    </nav>
+    <span class="mode-label" id="mode-label"></span>
+  </div></header>
+  <main>
+    <p id="feedback" class="notice" role="status" hidden></p>
+    <section id="history" aria-labelledby="history-title" hidden>
+      <div class="page-head">
+        <div><h1 id="history-title">会议利率预期</h1><p id="history-meta">CME FedWatch · AllMeetings 日频历史</p></div>
+        <div class="controls">
+          <label>数据版本<select id="archive"></select></label>
+          <label>会议日期<select id="meeting"></select></label>
+          <label>观测日期<select id="observation"></select></label>
+        </div>
+      </div>
+      <div class="history-grid" id="history-data" hidden>
+        <section class="chart-panel" aria-labelledby="heat-heading">
+          <div class="panel-head">
+            <div><h2 id="heat-heading">目标区间概率走势</h2><p id="window-label" class="meta"></p></div>
+            <div class="segments" id="window" role="group" aria-label="回看区间">
+              <button data-range="30" aria-pressed="false">30 天</button>
+              <button data-range="90" aria-pressed="true">90 天</button>
+              <button data-range="all" aria-pressed="false">全部</button>
+            </div>
+          </div>
+          <div id="chart-key" class="chart-key"></div>
+          <div class="heat-wrap"><canvas id="heat" aria-label="历史目标利率区间概率，可用观测日期选择框查看精确数据"></canvas><output id="tip" hidden></output></div>
+          <div class="chart-foot"><div class="plot-tabs" id="chart-mode" role="group" aria-label="图表类型">
+            <button data-chart="trend" aria-pressed="true">走势</button><button data-chart="heat" aria-pressed="false">热力图</button>
+          </div><span id="chart-note"></span></div>
+        </section>
+        <aside class="panel dist-panel" aria-labelledby="dist-heading">
+          <div class="panel-head"><h2 id="dist-heading">当日市场定价</h2><time id="focus-day" class="date-stamp"></time></div>
+          <div id="leader"></div>
+          <div class="bar-list" id="bars"></div>
+        </aside>
+      </div>
+      <section class="panel detail-panel" id="all-bands" aria-labelledby="detail-title" hidden>
+        <div class="panel-head"><div><h2 id="detail-title">利率区间明细</h2><p id="band-count" class="meta"></p></div>
+          <label class="toggle"><input type="checkbox" id="show-all">显示全部区间</label></div>
+        <div class="table-scroll"><table><thead><tr><th>目标利率区间</th><th>当日概率</th><th>上一观测日</th><th>变动（百分点）</th></tr></thead><tbody id="band-table"></tbody></table></div>
+      </section>
+    </section>
+    <section id="snapshot" aria-labelledby="snapshot-title">
+      <div class="page-head"><div><h1 id="snapshot-title">市场快照</h1><p id="snapshot-intro">采集记录与市场数据 · 北京时间</p></div>
+      <div class="controls snapshot-controls">
+        <label id="db-field">数据来源<select id="database"></select></label>
+        <label>数据集<select id="dataset"></select></label>
+        <label>采集日期<select id="run-day"></select></label>
+        <label>采集时刻<select id="run"></select></label>
+      </div></div>
+      <div class="snapshot-grid">
+        <section class="chart-panel market-panel" id="market-panel" aria-labelledby="market-title" hidden>
+          <div class="panel-head">
+            <div><h2 id="market-title">市场行情</h2><p id="market-meta" class="meta"></p></div>
+            <div class="market-controls">
+              <label id="view-field"><span>图表</span><select id="market-view" aria-label="快照图表"></select></label>
+              <label id="market-meeting-field" hidden>会议<select id="market-meeting"></select></label>
+              <label id="slice-field" hidden><span id="slice-label">范围</span><select id="market-slice"></select></label>
+            </div>
+          </div>
+          <div id="market-kpi" hidden></div>
+          <div id="market-key" class="chart-key"></div>
+          <div id="market-plot"></div>
+          <p id="market-note"></p>
+        </section>
+        <section class="panel health-panel" id="health-panel" aria-labelledby="health-title" hidden>
+          <div class="panel-head"><h2 id="health-title">当日采集状态</h2><time id="health-day" class="date-stamp"></time></div>
+          <div id="health-counts"></div>
+          <div id="health-rows"></div>
+          <p class="meta" id="health-note">每格代表一次采集，从左至右按时间排列。点选可查看该次记录。</p>
+        </section>
+      </div>
+      <details class="panel activity-panel" id="activity" hidden>
+        <summary>当日运行记录<span class="meta" id="activity-count"></span></summary>
+        <label class="toggle only-errors"><input type="checkbox" id="only-errors">只看失败</label>
+        <div class="table-scroll"><table><thead><tr><th>编号</th><th>北京时间</th><th>数据集</th><th>状态</th><th>错误摘要</th></tr></thead><tbody id="activity-rows"></tbody></table></div>
+      </details>
+      <section class="panel snapshot-panel" id="snapshot-detail" hidden>
+        <div class="panel-head"><div><h2 id="run-heading"></h2><p id="run-meta" class="meta"></p></div><span class="run-status" id="run-status"></span></div>
+        <div id="snap-body">
+          <div class="table-tabs" id="tables" aria-label="数据表"></div>
+          <img id="dot-image" alt="CME 存档的美联储点阵图原图" hidden>
+          <div class="table-scroll"><table><thead id="snap-head"></thead><tbody id="snap-rows"></tbody></table></div>
+          <div class="pager"><span id="page-label"></span><div><button id="prev-page" type="button">上一页</button><button id="next-page" type="button">下一页</button></div></div>
+        </div>
+      </section>
+      <section class="panel log-panel" id="log-panel" hidden aria-labelledby="log-heading">
+        <div class="panel-head"><div><h2 id="log-heading">采集日志</h2><p id="log-meta" class="meta"></p></div>
+          <div class="log-controls"><div class="segments" id="log-scope" role="group" aria-label="日志范围">
+            <button data-scope="run" aria-pressed="true">本次采集</button><button id="tail-label" data-scope="tail" aria-pressed="false">文件末尾</button>
+          </div><button id="refresh-log" type="button">刷新日志</button></div>
+        </div>
+        <div id="log-record" class="log-record"></div>
+        <pre id="log-text" tabindex="0" aria-label="采集日志内容"></pre>
+      </section>
+    </section>
+    <section id="guide" aria-labelledby="guide-title" hidden>
+      <!-- reading-guide -->
+    </section>
+    <footer><strong>FedWatch</strong><span id="source-path"></span></footer>
+  </main>
+  <script src="./snapshot_charts.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

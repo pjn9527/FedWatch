@@ -13,7 +13,8 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
+from urllib.error import URLError
 
 import fedwatch_db as db
 from fedwatch_dots import parse_dot_plot, parse_sofr
@@ -299,7 +300,135 @@ class RecordedPageTests(unittest.TestCase):
 
 
 @unittest.skipUnless(importlib.util.find_spec("playwright"), "CLI requires project Playwright package")
+class DatasetRetryTests(unittest.TestCase):
+    def setUp(self):
+        import fedwatch_open as cli
+
+        self.cli = cli
+        self.args = SimpleNamespace(headless=False, login=True, expect_meeting=None)
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(cli, "DATABASE", folder / "polls.sqlite"))
+        self.enterContext(patch.object(cli, "CURRENT_CSV", folder / "current.csv"))
+        self.sleep = self.enterContext(patch.object(cli.time, "sleep"))
+        self.driver = self.enterContext(patch.object(cli, "sync_playwright"))
+        self.page = MagicMock(url=cli.URL)
+        self.page.goto.return_value = SimpleNamespace(ok=True, status=200)
+        self.page.locator.return_value.filter.return_value.first.count.return_value = 1
+        self.enterContext(patch.object(cli, "cme_page", return_value=contextlib.nullcontext(self.page)))
+        self.enterContext(patch.object(cli, "dismiss_notices"))
+        self.signed_in = self.enterContext(patch.object(cli.auth, "account_status", return_value=True))
+        self.failure = self.enterContext(patch.object(cli, "save_failure"))
+        self.logs = self.enterContext(self.assertLogs(level="INFO"))
+        fixture = Path(__file__).parent / "tests" / "fedwatch_live_tables_20261202.json"
+        self.data = json.loads(fixture.read_text(encoding="utf-8-sig"))
+        self.view = self.enterContext(patch.object(cli.views, "read_view"))
+        self.daily = self.enterContext(patch.object(cli.views, "fetch_sofr",
+                                                   return_value=parse_sofr(self.data["sofr_daily"])))
+
+    def query(self, sql):
+        with contextlib.closing(sqlite3.connect(self.cli.DATABASE)) as conn:
+            return conn.execute(sql).fetchall()
+
+    def test_all_eight_retry_without_duplicate_runs_or_writes(self):
+        cli = self.cli
+        current = [dict(meeting_date="2026-12-09", lower_bps=375, upper_bps=400,
+                        probability_pct="100", source_as_of_ct="2 Dec 2026 09:31:37 CT",
+                        captured_at_utc="2026-12-02T16:00:00Z")]
+        outcomes = []
+        for dataset in cli.views.VIEWS:
+            outcomes.append(cli.PlaywrightTimeout("Locator.wait_for: Timeout 45000ms exceeded."))
+            if dataset == "estr_watch":
+                outcomes.append(cli.PlaywrightTimeout("still waiting"))
+            outcomes.append(self.data[dataset])
+        self.view.side_effect = outcomes
+        self.daily.side_effect = [URLError(TimeoutError("connect")), self.daily.return_value]
+        with (patch.object(cli, "read_current", side_effect=[TimeoutError("table"), current]) as read,
+              contextlib.redirect_stdout(io.StringIO())):
+            self.assertEqual(cli.collect_datasets(cli.views.DATASETS, self.args), 0)
+
+        self.assertEqual(read.call_count, 2)
+        self.assertEqual(self.daily.call_count, 2)
+        self.assertEqual(self.sleep.call_args_list, [call(5)] * 7 + [call(15), call(5)])
+        self.assertEqual(self.page.goto.call_count, 8)
+        self.assertEqual(self.signed_in.call_count, 8)
+        self.page.context.on.assert_not_called()
+        self.failure.assert_not_called()
+        self.assertTrue(any("estr_watch 第 3/3 次读取成功" in line for line in self.logs.output))
+        self.assertEqual(self.query("SELECT dataset,status FROM poll_runs ORDER BY run_id"),
+                         [(name, "success") for name in cli.views.DATASETS])
+        self.assertEqual(self.query("SELECT COUNT(*) FROM rate_snapshots"), [(1,)])
+        self.assertEqual(self.query("SELECT COUNT(*) FROM watch_meetings JOIN poll_runs USING(run_id) "
+                                    "WHERE dataset='estr_watch'"), [(7,)])
+        self.assertEqual(self.query("SELECT COUNT(*) FROM sofr_daily"), [(5,)])
+        self.assertEqual(len(cli.CURRENT_CSV.read_text(encoding="utf-8").splitlines()), 2)
+
+    def test_exhaustion_records_one_failure_then_continues(self):
+        cli = self.cli
+        errors = [cli.PlaywrightTimeout(f"timeout {i}") for i in range(1, 4)]
+        self.view.side_effect = [self.data["conditional"], *errors, self.data["cvol"]]
+        datasets = ("conditional", "estr_watch", "cvol", "sofr_daily")
+        self.assertEqual(cli.collect_datasets(datasets, self.args), 1)
+        self.assertEqual([c.args[1] for c in self.view.call_args_list],
+                         ["conditional", "estr_watch", "estr_watch", "estr_watch", "cvol"])
+        self.assertEqual(self.sleep.call_args_list, [call(5), call(15)])
+        self.failure.assert_called_once_with(self.page, "estr_watch", errors[-1])
+        self.assertEqual(self.query("SELECT dataset,status,error FROM poll_runs ORDER BY run_id"), [
+            ("conditional", "success", None), ("estr_watch", "failed", "timeout 3"),
+            ("cvol", "success", None), ("sofr_daily", "success", None)])
+
+    def test_reopening_the_page_uses_the_same_retry_budget(self):
+        self.view.side_effect = [self.cli.PlaywrightTimeout("view"), self.data["estr_watch"]]
+        self.page.goto.side_effect = [self.cli.PlaywrightTimeout("navigation"), self.page.goto.return_value]
+        self.assertEqual(self.cli.collect_datasets(("estr_watch",), self.args), 0)
+        self.assertEqual(self.sleep.call_args_list, [call(5), call(15)])
+        self.assertEqual(self.page.goto.call_count, 2)
+        self.assertEqual(self.view.call_count, 2)
+        self.failure.assert_not_called()
+        self.assertEqual(self.query("SELECT status FROM poll_runs"), [("success",)])
+
+    def test_daily_timeouts_do_not_open_a_browser(self):
+        self.daily.side_effect = TimeoutError("read timed out")
+        self.assertEqual(self.cli.collect_datasets(("sofr_daily",), self.args), 1)
+        self.assertEqual(self.daily.call_count, 3)
+        self.assertEqual(self.sleep.call_args_list, [call(5), call(15)])
+        self.driver.assert_not_called()
+        self.failure.assert_not_called()
+        self.assertEqual(self.query("SELECT status FROM poll_runs"), [("failed",)])
+
+    def test_no_retries_for_invalid_data_write_failure_or_other_network_error(self):
+        self.view.side_effect = [self.data["aggregated"], self.data["cvol"]]
+        self.daily.side_effect = URLError("connection refused")
+        with patch.object(db, "finish_dataset", side_effect=TimeoutError("write")) as write:
+            self.assertEqual(self.cli.collect_datasets(("conditional", "cvol", "sofr_daily"), self.args), 1)
+        self.sleep.assert_not_called()
+        self.page.goto.assert_not_called()
+        write.assert_called_once()
+        self.assertEqual(write.call_args.args[2], "cvol")
+        self.assertEqual(self.query("SELECT status FROM poll_runs"), [("failed",)] * 3)
+
+    def test_lost_session_on_retry_does_not_resubmit_credentials(self):
+        self.view.side_effect = self.cli.PlaywrightTimeout("missing view")
+        self.signed_in.return_value = False
+        with patch.object(self.cli.auth, "authenticate") as login:
+            self.assertEqual(self.cli.collect_datasets(("cvol", "estr_watch", "sofr_daily"), self.args), 1)
+        login.assert_not_called()
+        self.view.assert_called_once()
+        self.sleep.assert_called_once_with(5)
+        self.assertEqual(self.query("SELECT status FROM poll_runs ORDER BY run_id"),
+                         [("failed",), ("failed",), ("success",)])
+
+
+@unittest.skipUnless(importlib.util.find_spec("playwright"), "CLI requires project Playwright package")
 class CliTests(unittest.TestCase):
+    def test_dot_plot_fetch_timeout_reaches_the_dataset_retry_handler(self):
+        from fedwatch_views import read_view
+
+        page, frame = MagicMock(), MagicMock()
+        frame.locator.return_value.evaluate_all.return_value = {"src": "chart.png"}
+        frame.evaluate.return_value = None  # AbortSignal.timeout fired in the frame.
+        with patch("fedwatch_views.open_view"), self.assertRaisesRegex(TimeoutError, "点阵图"):
+            read_view(page, "dot_plot", lambda *args: (frame, None), MagicMock())
+
     def test_view_retries_a_missed_click_only_while_the_old_view_is_visible(self):
         from fedwatch_views import open_view
         from playwright.sync_api import TimeoutError as PlaywrightTimeout
