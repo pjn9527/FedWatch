@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#12263b">
+  <link rel="icon" href="data:,">
+  <title>读图指南 · FedWatch</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header class="mast"><div class="mast-inner">
+    <div class="brand"><span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i></span><strong>FedWatch</strong><span class="brand-sub">利率观察</span></div>
+    <nav aria-label="页面视图">
+      <a href="./index.html#snapshot">快照与日志</a>
+      <a href="./index.html#history">日度历史</a>
+      <a href="./guide.html" aria-current="page">读图指南</a>
+    </nav>
+  </div></header>
+  <main>
+    <div class="page-head guide-head">
+      <div><h1 id="guide-title">读图指南</h1><p>点开问题，查看字段的含义和读法。文中数字均为示例。</p></div>
+    </div>
+    <div class="guide-groups">
+      <section class="guide-group" aria-labelledby="guide-meetings">
+        <h2 id="guide-meetings">会议与概率</h2>
+        <div class="guide-entries">
+          <details open>
+            <summary><span class="guide-term">会议概率</span><span>看到「70%」，市场到底在预期什么？</span></summary>
+            <div class="guide-answer">
+              <p>先看<strong>哪次会议</strong>，再看 <strong>70% 写在哪个利率区间旁边</strong>。假设你正在看下一次会议，页面给出下面三个读数。</p>
+              <dl class="guide-values" aria-label="下一次会议的示例读数">
+                <div><dt>当前目标区间</dt><dd>4.25%–4.50%</dd></div>
+                <div><dt>会后目标区间</dt><dd>400–425 <small>bp</small></dd></div>
+                <div><dt>Now · 当前概率</dt><dd>70%</dd></div>
+              </dl>
+              <p><strong>400–425 bp 就是 4.00%–4.25%。</strong>按当前联邦基金期货价格推算，市场认为这次会后利率落在该区间的概率是 70%。这个区间比当前低 25 个基点（bp），相当于降息 0.25 个百分点。</p>
+              <p>如果选的是半年后的会议，同一格要读成「<strong>到那次会议结束时</strong>，利率落在这里的概率」。降息可能发生在中间任何一次会议。</p>
+              <p class="guide-sources"><a href="https://www.cmegroup.com/articles/2023/understanding-the-cme-group-fedwatch-tool-methodology.html">CME · FedWatch 计算方法</a></p>
+            </div>
+          </details>
+          <details>
+            <summary><span class="guide-term">Now、前一日、上次采集</span><span>概率到底上升了多少？</span></summary>
+            <div class="guide-answer">
+              <p>盯住<strong>同一场会议、同一个目标区间</strong>。假设现在是 70%，今天上一次成功采集时是 68%，CME 的「前一日」栏是 55%。</p>
+              <p>和上次采集比，70% − 68% = <strong>上升 2 个百分点</strong>。和 CME 前一日比，70% − 55% = <strong>上升 15 个百分点</strong>。读出变动时，把比较的起点也说出来。</p>
+              <p><strong>1 Day、1 Week、1 Month</strong> 都是在回看当时市场怎样给这次会议定价。例如，1 Month 是一个月前对这次会议的判断。</p>
+              <p class="guide-sources"><a href="https://www.cmegroup.com/tools-information/quikstrike/cme-fedwatch-tool-user-guide.html">CME · FedWatch 使用指南</a></p>
+            </div>
+          </details>
+          <details>
+            <summary><span class="guide-term">CME 更新时间、采集时间</span><span>连续两小时都是 70%，数据更新过吗？</span></summary>
+            <div class="guide-answer">
+              <p>假设时间都已换算成北京时间。你在 <strong>10:00</strong> 和 <strong>11:00</strong> 两次采到 70%，两条记录上的 CME 更新时间都是 <strong>09:45</strong>。这表示采集成功了两次，两次读到的数据都标着同一个来源时间。</p>
+              <p>如果第二条记录的 CME 更新时间变成了 <strong>10:45</strong>，说明来源时间已经更新，只是你关注的这一格仍为 70%。回看「我当时能看到什么」用<strong>采集时间</strong>，核对「读到的是哪一版数据」用 <strong>CME 更新时间</strong>。</p>
+            </div>
+          </details>
+          <details>
+            <summary><span class="guide-term">Conditional、Aggregated</span><span>为什么同一次会议会有两套概率？</span></summary>
+            <div class="guide-answer">
+              <p>假设未来有两次会议，每次都只有两种可能，维持利率或降息 25 bp，各占一半。同一组期货价格，按 CME 的两种算法，可以得到下面两组结果。</p>
+              <table class="guide-table">
+                <caption>到第二次会议结束时，利率相对今天的变化</caption>
+                <thead><tr><th scope="col">计算口径</th><th scope="col">维持不变</th><th scope="col">累计降息 25 bp</th><th scope="col">累计降息 50 bp</th></tr></thead>
+                <tbody>
+                  <tr><th scope="row">Conditional</th><td>25%</td><td>50%</td><td>25%</td></tr>
+                  <tr><th scope="row">Aggregated</th><td>0%</td><td>100%</td><td>0%</td></tr>
+                </tbody>
+              </table>
+              <p><strong>Conditional</strong> 逐次计算，再把通向同一结果的路径合起来。只降一次有两条路，先降后维持，或先维持后降。两条路径各占 25%，所以中间一栏是 50%。</p>
+              <p><strong>Aggregated</strong> 直接把远期隐含利率与当前水平相比。这个例子里，价格恰好计入了 25 bp 的净降息，所以中间一栏是 100%。这个数描述累计变化，降息具体落在哪次会议仍有多种可能。</p>
+              <p class="guide-sources"><a href="https://www.cmegroup.com/articles/2024/the-cme-fedwatch-tool-aggregated-enhancement-explained.html">CME · 两种计算口径的对照示例</a></p>
+            </div>
+          </details>
+        </div>
+      </section>
+      <section class="guide-group" aria-labelledby="guide-funding">
+        <h2 id="guide-funding">隔夜融资与期货</h2>
+        <div class="guide-entries">
+          <details>
+            <summary><span class="guide-term">SOFR</span><span>用美国国债作抵押，借一晚美元通常要付多少利息？</span></summary>
+            <div class="guide-answer">
+              <p><strong>SOFR 是有担保隔夜融资利率。</strong>纽约联储把纳入统计的美国国债隔夜回购交易按利率从低到高排列，再按成交金额找出中位数。如果某天 SOFR 是 <strong>4.10%</strong>，意思是当天这类隔夜融资的中位成本折合年率为 4.10%。<strong>生效日期</strong>告诉你这个数描述的是哪一天的交易。</p>
+              <p><strong>EFFR（有效联邦基金利率）</strong>来自美元无抵押的隔夜联邦基金交易。FedWatch 推算会议概率时，用的是反映合约月份平均 EFFR 预期的联邦基金期货。查当天的国债抵押融资成本，看每日 SOFR。查市场对未来政策利率的判断，看会议概率。</p>
+              <p class="guide-sources"><a href="https://www.newyorkfed.org/markets/reference-rates">纽约联储 · SOFR 与 EFFR</a></p>
+            </div>
+          </details>
+          <details>
+            <summary><span class="guide-term">P25、P75、P99</span><span>SOFR 没动，有没有人借钱变贵了？</span></summary>
+            <div class="guide-answer">
+              <p>有可能。<strong>P75</strong> 表示从最低成交利率往上累加，累计到当天成交金额的 75% 时对应的利率。P1、P25、P99 的读法相同。P25 到 P75 勾勒出中间一半成交金额所在的利率范围，P99 则显示靠近高价一端的融资成本。</p>
+              <p>假设连续两天 SOFR 都是 <strong>4.10%</strong>，P99 却从 <strong>4.18%</strong> 升到 <strong>4.30%</strong>。中间位置持平，高价一端的融资变贵了。接着看 P75 有没有一起上移，再看<strong>成交额</strong>，就知道这些分位数覆盖了多大规模的交易。页面的成交额单位是十亿美元。</p>
+              <p class="guide-sources"><a href="https://www.newyorkfed.org/markets/reference-rates/additional-information-about-reference-rates">纽约联储 · 分位数与成交额的计算方法</a></p>
+            </div>
+          </details>
+          <details>
+            <summary><span class="guide-term">SOFR Watch</span><span>为什么「预测结算价」和「当前价」不同？</span></summary>
+            <div class="guide-answer">
+              <p><strong>当前价</strong>是采集时的期货市场报价。<strong>预测结算价</strong>回答的是「假如美联储按页面所列路径调息，这份合约按模型推算会以什么价格结算？」读这张表时，把<strong>会议调整假设</strong>和<strong>合约月份</strong>放在一起看。</p>
+              <p>例如，一份一个月 SOFR 期货当前报 <strong>96.00</strong>，某种降息假设下的预测结算价是 <strong>96.10</strong>。这类合约用 100 减去合约月平均利率的百分数来报价，两个价格分别对应 4.00% 和 3.90%。这条政策路径推算出的月平均融资利率，比当前报价隐含的水平低 <strong>10 bp</strong>。</p>
+              <p><strong>€STR Watch</strong> 也可以这样区分市场报价和情景推算。查看这张表时，央行换成欧洲央行，参考利率换成 €STR，即欧元区银行在批发市场无抵押借入隔夜欧元的成本。</p>
+              <p class="guide-sources"><a href="https://www.cmegroup.com/education/courses/introduction-to-sofr/how-to-use-the-cme-group-sofrwatch-tool">CME · SOFR Watch 使用指南</a><a href="https://www.cmegroup.com/articles/2024/cme-estrwatch-tool-methodology.html">CME · €STR Watch 计算方法</a></p>
+            </div>
+          </details>
+        </div>
+      </section>
+      <section class="guide-group" aria-labelledby="guide-outlook">
+        <h2 id="guide-outlook">点阵图与波动率</h2>
+        <div class="guide-entries">
+          <details>
+            <summary><span class="guide-term">点阵图</span><span>官员和市场对年底利率的判断差多远？</span></summary>
+            <div class="guide-answer">
+              <p>先看<strong>预测发布日期</strong>，再看<strong>预测年份</strong>。「6 月发布、预测明年年底」指官员在今年 6 月做出的判断。每个点代表一位参会者认为适当的年末政策利率水平。页面把重合的点合在一起，某一格写着 <strong>4</strong>，意思是有四位官员选了这个水平。</p>
+              <p>假设同一年底的<strong>官员中位数为 3.875%</strong>，CME 展示的<strong>市场隐含利率为 3.625%</strong>，市场定价比官员的中位判断低 <strong>25 bp</strong>。这里比较的是同一年底的两种判断。要了解市场认为哪次会议可能调息，可以接着看各次会议的概率。</p>
+              <p class="guide-sources"><a href="https://www.federalreserve.gov/monetarypolicy/fomc_projectionsfaqs.htm">美联储 · 经济预测说明</a><a href="https://www.cmegroup.com/tools-information/quikstrike/cme-fedwatch-tool-user-guide.html">CME · 点阵图与市场定价</a></p>
+            </div>
+          </details>
+          <details>
+            <summary><span class="guide-term">黄金 CVOL</span><span>金价几乎没动，为什么波动率会上升？</span></summary>
+            <div class="guide-answer">
+              <p>黄金期货价格告诉你黄金现在报多少。<strong>黄金 CVOL</strong> 从黄金期货期权价格中提取市场对<strong>未来约 30 天波动幅度</strong>的定价，以年化波动率表示。</p>
+              <p>假设今天金价几乎持平，黄金 CVOL 从 <strong>18 升到 22</strong>。截至快照时，黄金期货价格变化很小，而期权报价隐含的年化波动率提高了 <strong>4 个百分点</strong>。市场为更大的波动幅度定价，单凭这个读数无法判断金价会涨还是会跌。</p>
+              <p class="guide-sources"><a href="https://www.cmegroup.com/market-data/cme-group-benchmark-administration/cme-group-volatility-indexes-faq.html">CME · CVOL 指数方法</a></p>
+            </div>
+          </details>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

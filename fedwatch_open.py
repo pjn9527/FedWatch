@@ -12,6 +12,7 @@ from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import date, datetime, timezone
 from itertools import count
 from pathlib import Path
+from urllib.error import URLError
 
 from playwright.sync_api import Error, TimeoutError as PlaywrightTimeout, sync_playwright
 import fedwatch_auth as auth
@@ -25,6 +26,7 @@ CURRENT_CSV = db.DATA_DIR / "FedWatch_Current.csv"
 LOG_DIR = Path(os.environ.get("FEDWATCH_LOG_DIR") or ROOT / "logs").expanduser().resolve()
 URL = "https://www.cmegroup.com/markets/interest-rates/cme-fedwatch-tool"
 QUIK = "https://cmegroup-tools.quikstrike.net/"
+DATASET_RETRY_DELAYS = (5, 15)
 
 COOKIE_BANNERS = (
     "#onetrust-banner-sdk, #onetrust-pc-sdk, #consent_blackbar, "
@@ -201,6 +203,28 @@ def open_tool(page, *, state_path=None, interactive=False):
     page.context.on("response", lambda r: report(r.request, f"HTTP {r.status}"))
     page.context.on("requestfailed", lambda r: report(r, r.failure))
 
+    goto_fedwatch(page)
+    if state_path is not None:
+        page = auth.authenticate(page, URL, state_path, dismiss_notices, interactive)
+    wait_for_widget(page)
+    return page
+
+
+def reopen_tool(page, *, login):
+    # Reuse the current browser session without re-registering listeners or submitting credentials.
+    goto_fedwatch(page)
+    if login:
+        try:
+            signed_in = auth.at_fedwatch(page.url, URL) and auth.account_status(
+                page, dismiss_notices, wait_for_session=True)
+        except PlaywrightTimeout:
+            raise auth.CmeLoginError("重试时核实 CME 登录状态超时。") from None
+        if not signed_in:
+            raise auth.CmeLoginError("重试时未能确认 CME 登录状态，本轮停止读取 CME 数据。")
+    wait_for_widget(page)
+
+
+def goto_fedwatch(page):
     try:
         logging.info("打开 CME 首页（导航超时上限 90 秒）")
         response = page.goto(URL, wait_until="domcontentloaded", timeout=90_000)
@@ -213,9 +237,8 @@ def open_tool(page, *, state_path=None, interactive=False):
     if response and not response.ok:
         raise RuntimeError(f"打开 CME 首页失败：{auth.host_of(response)} HTTP {response.status}")
 
-    if state_path is not None:
-        page = auth.authenticate(page, URL, state_path, dismiss_notices, interactive)
 
+def wait_for_widget(page):
     widget = (
         page.locator(
             'iframe[title*="FedWatch" i], iframe[src*="IntegratedFedWatchTool"], '
@@ -241,8 +264,7 @@ def open_tool(page, *, state_path=None, interactive=False):
         )
         page.wait_for_timeout(400)
     else:
-        raise RuntimeError("45 秒内没有找到 FedWatch 组件")
-    return page
+        raise TimeoutError("45 秒内没有找到 FedWatch 组件")
 
 
 def find_in_tool(page, lookup, label):
@@ -265,7 +287,7 @@ def find_in_tool(page, lookup, label):
 
         page.wait_for_timeout(300)
 
-    raise RuntimeError(f"45 秒内没有找到 {label}")
+    raise TimeoutError(f"45 秒内没有找到 {label}")
 
 
 def save_history(page):
@@ -575,6 +597,42 @@ def open_browser_page(pw, headless, locale, state_path):
             browser.close()
 
 
+def read_dataset_once(dataset, page, args):
+    if dataset == "sofr_daily":
+        return views.read_daily()
+    if dataset == "current":
+        records = read_current(page, args.expect_meeting)
+        return records, records[0]["captured_at_utc"], records[0]["source_as_of_ct"]
+    payload = views.read_view(page, dataset, find_in_tool, dismiss_notices)
+    captured = datetime.now(timezone.utc).isoformat()
+    return views.parse_view(dataset, payload), captured, payload.get("source_as_of")
+
+
+def read_with_retries(dataset, page, args):
+    """Retry reads within a single run, before any SQLite or CSV write."""
+    attempts = len(DATASET_RETRY_DELAYS) + 1
+    for attempt in range(1, attempts + 1):
+        try:
+            if attempt > 1 and dataset != "sofr_daily":
+                reopen_tool(page, login=getattr(args, "login", False))
+            result = read_dataset_once(dataset, page, args)
+        except (PlaywrightTimeout, TimeoutError, URLError) as exc:
+            # urllib wraps connection timeouts in URLError, as well as non-timeout failures.
+            if isinstance(exc, URLError) and not isinstance(exc.reason, TimeoutError):
+                raise
+            if attempt == attempts:
+                logging.warning("%s 第 %d/%d 次读取超时，已用完重试次数。", dataset, attempt, attempts)
+                raise
+            delay = DATASET_RETRY_DELAYS[attempt - 1]
+            logging.warning("%s 第 %d/%d 次读取超时，%d 秒后重试。%s",
+                            dataset, attempt, attempts, delay, str(exc).partition("\n")[0])
+            time.sleep(delay)
+        else:
+            if attempt > 1:
+                logging.info("%s 第 %d/%d 次读取成功。", dataset, attempt, attempts)
+            return result
+
+
 def collect(args, run_id):
     with sync_playwright() as pw:
         with cme_page(pw, args.headless, "en-US" if args.current_only else None, args.login) as page:
@@ -582,7 +640,8 @@ def collect(args, run_id):
             try:
                 if args.current_only:
                     step = "读取并保存 Current 快照"
-                    record_current_poll(run_id, read_current(page, args.expect_meeting))
+                    records, _, _ = read_with_retries("current", page, args)
+                    record_current_poll(run_id, records)
                     if not args.headless and sys.stdin.isatty():
                         input("请对照浏览器里的 Now 列，按回车关闭 Chrome…")
                 else:
@@ -625,24 +684,19 @@ def collect_datasets(datasets, args):
         def read(dataset):
             nonlocal page, pw, entry_failure
             if dataset == "sofr_daily":
-                return views.read_daily()
+                return read_with_retries(dataset, None, args)
             if entry_failure is not None:
                 raise RuntimeError(f"本轮跳过 {dataset} 的页面请求：{entry_failure}")
-            if page is None:
-                if pw is None:
-                    pw = stack.enter_context(sync_playwright())
-                try:
+            try:
+                if page is None:
+                    if pw is None:
+                        pw = stack.enter_context(sync_playwright())
                     page = stack.enter_context(cme_page(pw, args.headless, locale="en-US",
                                                         login=getattr(args, "login", False)))
-                except (CmeEntryUnavailable, auth.CmeLoginError) as exc:
-                    entry_failure = str(exc).splitlines()[0]
-                    raise
-            if dataset == "current":
-                records = read_current(page, args.expect_meeting)
-                return records, records[0]["captured_at_utc"], records[0]["source_as_of_ct"]
-            payload = views.read_view(page, dataset, find_in_tool, dismiss_notices)
-            captured = datetime.now(timezone.utc).isoformat()
-            return views.parse_view(dataset, payload), captured, payload.get("source_as_of")
+                return read_with_retries(dataset, page, args)
+            except (CmeEntryUnavailable, auth.CmeLoginError) as exc:
+                entry_failure = str(exc).splitlines()[0]
+                raise
 
         for dataset in datasets:
             try:
@@ -650,7 +704,7 @@ def collect_datasets(datasets, args):
             except Exception as exc:
                 logging.error("%s 采集失败：%s", dataset, exc)
                 failures.append(dataset)
-                if page is not None and dataset != "sofr_daily":
+                if page is not None and entry_failure is None and dataset != "sofr_daily":
                     try:
                         save_failure(page, dataset, exc)
                     except (Error, OSError, ValueError) as diag:
